@@ -3,7 +3,7 @@ import { piTitlebarExtensionService as pi } from '../../../pi/managed-extensions
 import { resolveLoginShellEnvironment } from '../../../startup/shell-environment/login-shell-environment'
 import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
 import { readShellStartupEnvVarsAsync } from '../../../pty/shell-startup/shell-startup-env-async'
-import { detectBareShellPluginAgentsOnPath } from '../../../agent-hooks/installation/bare-shell-plugin-agent-presence'
+import { bareShellPluginPresence } from '../../../agent-hooks/installation/bare-shell-plugin-agent-presence'
 import {
   OPENCODE_CONFIG_DIR_ENV_KEYS,
   isOpenCodeLegacySharedConfigDir
@@ -59,6 +59,7 @@ export function applyOpenCodeStatusPluginEnv(
   config: OpenCodeSourceConfig,
   options: Pick<
     BuildPtyHostEnvOptions & PtyHookSelection,
+    | 'pendingPlugins'
     | 'awaitingHookDecision'
     | 'allowLocalHook'
     | 'launchAgent'
@@ -93,11 +94,12 @@ export function applyOpenCodeStatusPluginEnv(
     config.inheritedEnv
   )
   delete env.ORCA_OPENCODE_AGENT
-  if (!agent) {
+  if (!agent && (!options.pendingPlugins || config.directory)) {
     return null
   }
-  const service = agent === 'opencode2' ? openCode2HookService : openCodeHookService
-  env.ORCA_OPENCODE_AGENT = agent
+  if (agent) {
+    env.ORCA_OPENCODE_AGENT = agent
+  }
   // WSL owns its config writes; only the guest overlay may enter a WSL pane.
   if (!options.isWsl) {
     const executionEnv = { ...process.env, ...env }
@@ -106,6 +108,12 @@ export function applyOpenCodeStatusPluginEnv(
       ...executionEnv,
       XDG_CONFIG_HOME: shellConfigHome ?? executionEnv.XDG_CONFIG_HOME
     })
+    if (!agent) {
+      openCodeHookService.remember(id, undefined, defaultConfigDir)
+      openCode2HookService.remember(id, undefined, defaultConfigDir)
+      return null
+    }
+    const service = agent === 'opencode2' ? openCode2HookService : openCodeHookService
     const mode = !selected ? 'waiting' : options.allowLocalHook ? 'managed' : 'legacy'
     Object.assign(env, service.buildPtyEnv(id, config.directory, defaultConfigDir, mode))
   }
@@ -136,7 +144,7 @@ export async function restorePluginFolders(
   const { HOME, SHELL, XDG_CONFIG_HOME } = env
   const keys = ['XDG_CONFIG_HOME', 'OPENCODE_CONFIG_DIR', 'PI_CODING_AGENT_DIR'] as const
   const [agents, shell, login] = await Promise.all([
-    detectBareShellPluginAgentsOnPath(settings),
+    bareShellPluginPresence(settings).agents,
     readShellStartupEnvVarsAsync(keys, HOME, SHELL, XDG_CONFIG_HOME),
     resolveLoginShellEnvironment({ shellOverride: SHELL, cachedOnly: true })
   ])
